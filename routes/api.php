@@ -60,6 +60,12 @@ Route::prefix('v1')->group(function () {
             Route::delete('rooms/{id}', [RoomController::class, 'destroy']);
             Route::get('rooms/{id}/qr-code/download', [RoomController::class, 'downloadQrCode']);
 
+            // Modul Area Ruangan - Write
+            Route::post('room-areas', [RoomAreaController::class, 'store']);
+            Route::put('room-areas/{id}', [RoomAreaController::class, 'update']);
+            Route::patch('room-areas/{id}', [RoomAreaController::class, 'update']);
+            Route::delete('room-areas/{id}', [RoomAreaController::class, 'destroy']);
+
             // Modul Item Checklist - Write
             Route::post('checklist-items', [ChecklistItemController::class, 'store']);
             Route::put('checklist-items/{id}', [ChecklistItemController::class, 'update']);
@@ -120,6 +126,7 @@ Route::prefix('v1')->group(function () {
         Route::get('rooms', [RoomController::class, 'index']);
         Route::get('rooms/{id}', [RoomController::class, 'show']);
         Route::get('room-areas', [RoomAreaController::class, 'index']);
+        Route::get('room-areas/{id}', [RoomAreaController::class, 'show']);
         Route::get('checklist-items', [ChecklistItemController::class, 'index']);
         Route::get('checklist-items/{id}', [ChecklistItemController::class, 'show']);
         Route::get('checklist-templates', [ChecklistTemplateController::class, 'index']);
