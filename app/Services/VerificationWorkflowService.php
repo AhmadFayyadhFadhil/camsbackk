@@ -205,6 +205,17 @@ class VerificationWorkflowService
 
         $stage = $submission->effectiveStage();
 
+        // Admin memiliki akses bypass pada seluruh tahap verifikasi/approval (untuk kebutuhan trial/darurat)
+        if ($user->hasRole(RoleEnum::ADMIN)) {
+            return match ($stage) {
+                VerificationStageEnum::PENDING_VERIFICATION => self::ACTION_VERIFY,
+                VerificationStageEnum::PENDING_SUPERVISI_2 => self::ACTION_APPROVE_S2,
+                VerificationStageEnum::PENDING_SUPERVISI_3 => self::ACTION_APPROVE_S3,
+                VerificationStageEnum::PENDING_FINAL_APPROVAL => self::ACTION_FINAL_APPROVE,
+                default => null,
+            };
+        }
+
         return match ($stage) {
             VerificationStageEnum::PENDING_VERIFICATION => (function () use ($user, $submission) {
                 if ($user->isSupervisi1()) {
@@ -258,7 +269,7 @@ class VerificationWorkflowService
     {
         $query = ChecklistSubmission::query()->where('status', SubmissionStatusEnum::SUBMITTED);
 
-        if ($scope === 'all') {
+        if ($scope === 'all' || $user->hasRole(RoleEnum::ADMIN)) {
             return $query;
         }
 

@@ -239,4 +239,27 @@ class WidatraOfficialWorkflowTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.is_active', false);
     }
+
+    public function test_admin_can_bypass_approve_all_four_stages_without_onsite_photo(): void
+    {
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/verifications/{$this->submission->id}/approve", ['notes' => 'Trial Admin S1'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.workflow.stage', VerificationStageEnum::PENDING_SUPERVISI_2->value);
+
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/verifications/{$this->submission->id}/approve", ['notes' => 'Trial Admin S2'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.workflow.stage', VerificationStageEnum::PENDING_SUPERVISI_3->value);
+
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/verifications/{$this->submission->id}/approve", ['notes' => 'Trial Admin S3'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.workflow.stage', VerificationStageEnum::PENDING_FINAL_APPROVAL->value);
+
+        $this->actingAs($this->admin, 'sanctum')
+            ->postJson("/api/v1/verifications/{$this->submission->id}/approve", ['notes' => 'Trial Admin S4'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.workflow.stage', VerificationStageEnum::COMPLETED->value);
+    }
 }
