@@ -60,6 +60,9 @@ Route::prefix('v1')->group(function () {
             Route::patch('rooms/{id}', [RoomController::class, 'update']);
             Route::delete('rooms/{id}', [RoomController::class, 'destroy']);
             Route::get('rooms/{id}/qr-code/download', [RoomController::class, 'downloadQrCode']);
+            Route::get('rooms/{id}/checklists', [RoomController::class, 'checklists']);
+            Route::post('rooms/{id}/custom-checklists', [RoomController::class, 'storeCustomChecklist']);
+            Route::delete('rooms/{id}/custom-checklists/{checklistItemId}', [RoomController::class, 'destroyCustomChecklist']);
 
             // Modul Area Ruangan - Write
             Route::post('room-areas', [RoomAreaController::class, 'store']);

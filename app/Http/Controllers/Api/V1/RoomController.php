@@ -381,5 +381,178 @@ class RoomController extends Controller
             return $this->success(null, 'Ruangan dan seluruh data terkait berhasil dihapus sepenuhnya.');
         });
     }
+
+    /**
+     * GET /rooms/{id}/checklists (admin, supervisor)
+     * Menampilkan item bawaan Template Checklist vs item tambahan khusus ruangan ini.
+     */
+    public function checklists($id)
+    {
+        $room = Room::with(['template.items'])->findOrFail($id);
+
+        $templateItems = ($room->template?->items ?? collect())->map(fn ($item) => [
+            'id' => $item->id,
+            'nama_item' => $item->nama_item,
+            'frekuensi' => $item->frekuensi ?: 'harian',
+            'hari_minggu' => $item->hari_minggu,
+            'tanggal_bulan' => $item->tanggal_bulan,
+        ])->values();
+
+        $templateNamesLower = $templateItems
+            ->map(fn ($item) => mb_strtolower(trim($item['nama_item'])))
+            ->toArray();
+
+        $schedules = \App\Models\Schedule::with(['checklistItem', 'shift'])
+            ->where('room_id', $room->id)
+            ->where('is_active', true)
+            ->get();
+
+        $customItems = $schedules
+            ->filter(function ($sch) use ($templateNamesLower) {
+                $name = $sch->checklistItem?->nama_item;
+                return $name && !in_array(mb_strtolower(trim($name)), $templateNamesLower, true);
+            })
+            ->groupBy('checklist_item_id')
+            ->map(function ($group) {
+                $first = $group->first();
+                $item = $first->checklistItem;
+                return [
+                    'checklist_item_id' => $item->id,
+                    'nama_item' => $item->nama_item,
+                    'kategori' => $item->kategori,
+                    'frekuensi' => $first->frekuensi instanceof \BackedEnum ? $first->frekuensi->value : (string) $first->frekuensi,
+                    'hari_minggu' => $first->hari_minggu,
+                    'tanggal_bulan' => $first->tanggal_bulan,
+                    'shift_codes' => $group->map(fn ($s) => $s->shift?->kode_shift)->filter()->unique()->values(),
+                ];
+            })
+            ->values();
+
+        return $this->success([
+            'room_id' => $room->id,
+            'template_name' => $room->template?->nama_template,
+            'template_items' => $templateItems,
+            'custom_items' => $customItems,
+        ], 'Daftar checklist ruangan berhasil diambil.');
+    }
+
+    /**
+     * POST /rooms/{id}/custom-checklists (admin, supervisor)
+     * Tambah item checklist tambahan khusus untuk ruangan ini ke semua shift aktif gedung.
+     */
+    public function storeCustomChecklist(Request $request, $id)
+    {
+        $room = Room::with('building.shifts')->findOrFail($id);
+
+        $data = $request->validate([
+            'nama_item' => ['required', 'string', 'max:255'],
+            'frekuensi' => ['nullable', 'string', 'in:harian,mingguan,bulanan'],
+            'hari_minggu' => ['nullable', 'integer', 'between:0,6'],
+            'tanggal_bulan' => ['nullable', 'integer', 'between:1,31'],
+        ]);
+
+        $namaItem = trim($data['nama_item']);
+        $freqValue = $data['frekuensi'] ?? 'harian';
+        $freqEnum = \App\Enums\FrequencyEnum::from($freqValue);
+
+        $shifts = $room->building?->shifts?->where('is_active', true) ?? collect();
+        if ($shifts->isEmpty()) {
+            $shifts = \App\Models\Shift::where('is_active', true)->get();
+        }
+        if ($shifts->isEmpty()) {
+            return $this->error('Belum ada shift aktif yang terhubung dengan gedung ruangan ini.', [], 422);
+        }
+
+        return DB::transaction(function () use ($room, $namaItem, $freqEnum, $data, $shifts) {
+            $item = \App\Models\ChecklistItem::whereRaw('LOWER(TRIM(nama_item)) = ?', [mb_strtolower($namaItem)])->first();
+            if (!$item) {
+                $item = \App\Models\ChecklistItem::create([
+                    'nama_item' => $namaItem,
+                    'kategori' => 'Khusus Ruangan',
+                    'is_active' => true,
+                    'created_by' => auth()->id(),
+                ]);
+            }
+
+            $maxOrder = (int) \App\Models\Schedule::where('room_id', $room->id)->max('urutan');
+
+            foreach ($shifts as $shift) {
+                \App\Models\Schedule::updateOrCreate(
+                    [
+                        'room_id' => $room->id,
+                        'checklist_item_id' => $item->id,
+                        'shift_id' => $shift->id,
+                    ],
+                    [
+                        'frekuensi' => $freqEnum,
+                        'hari_minggu' => $freqEnum === \App\Enums\FrequencyEnum::MINGGUAN ? ($data['hari_minggu'] ?? 1) : null,
+                        'tanggal_bulan' => $freqEnum === \App\Enums\FrequencyEnum::BULANAN ? ($data['tanggal_bulan'] ?? 1) : null,
+                        'target_jam_mulai' => $shift->jam_mulai,
+                        'target_jam_selesai' => $shift->jam_selesai,
+                        'estimasi_durasi_menit' => 15,
+                        'urutan' => $maxOrder + 1,
+                        'is_active' => true,
+                    ]
+                );
+            }
+
+            AuditLogService::log('ADD_ROOM_CUSTOM_CHECKLIST', 'schedules', $room->id, null, [
+                'checklist_item_id' => $item->id,
+                'nama_item' => $item->nama_item,
+                'frekuensi' => $freqEnum->value,
+                'shift_count' => $shifts->count(),
+            ]);
+
+            return $this->success([
+                'checklist_item_id' => $item->id,
+                'nama_item' => $item->nama_item,
+                'frekuensi' => $freqEnum->value,
+            ], 'Checklist tambahan khusus ruangan berhasil ditambahkan.', 201);
+        });
+    }
+
+    /**
+     * DELETE /rooms/{id}/custom-checklists/{checklistItemId} (admin, supervisor)
+     * Hapus atau nonaktifkan jadwal item tambahan khusus dari ruangan ini
+     * (menjaga riwayat jika sudah memiliki tugas, tanpa menghapus master item / ruangan lain).
+     */
+    public function destroyCustomChecklist($id, $checklistItemId)
+    {
+        $room = Room::findOrFail($id);
+
+        $schedules = \App\Models\Schedule::where('room_id', $room->id)
+            ->where('checklist_item_id', $checklistItemId)
+            ->get();
+
+        if ($schedules->isEmpty()) {
+            return $this->error('Item checklist tambahan tidak ditemukan pada ruangan ini.', [], 404);
+        }
+
+        $removed = 0;
+        $deactivated = 0;
+
+        DB::transaction(function () use ($schedules, &$removed, &$deactivated) {
+            foreach ($schedules as $schedule) {
+                if (\App\Models\Task::where('schedule_id', $schedule->id)->exists()) {
+                    $schedule->update(['is_active' => false]);
+                    $deactivated++;
+                } else {
+                    $schedule->delete();
+                    $removed++;
+                }
+            }
+        });
+
+        AuditLogService::log('REMOVE_ROOM_CUSTOM_CHECKLIST', 'schedules', $room->id, [
+            'checklist_item_id' => $checklistItemId,
+            'deleted_schedules' => $removed,
+            'deactivated_schedules' => $deactivated,
+        ], null);
+
+        return $this->success([
+            'deleted_schedules' => $removed,
+            'deactivated_schedules' => $deactivated,
+        ], 'Checklist tambahan berhasil dihapus dari ruangan ini.');
+    }
 }
 
