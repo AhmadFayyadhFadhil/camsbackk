@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\ChecklistItemController;
 use App\Http\Controllers\Api\V1\ScheduleController;
 use App\Http\Controllers\Api\V1\CsAssignmentController;
+use App\Http\Controllers\Api\V1\CsRosterController;
 use App\Http\Controllers\Api\V1\TaskController;
 use App\Http\Controllers\Api\V1\SubmissionController;
 use App\Http\Controllers\Api\V1\VerificationController;
@@ -108,6 +109,10 @@ Route::prefix('v1')->group(function () {
 
             // Modul Penugasan Kerja CS - Full CRUD
             Route::apiResource('cs-assignments', CsAssignmentController::class);
+
+            // Modul Roster Jadwal Bulanan OB (P / S / X / HR)
+            Route::get('cs-rosters', [CsRosterController::class, 'index']);
+            Route::put('cs-rosters/cell', [CsRosterController::class, 'upsertCell']);
         });
 
         // Modul Pengguna (Users) - Read & Write: Admin & Supervisor
