@@ -30,16 +30,17 @@ class AuthController extends Controller
     {
         $credentials = $request->validated();
         
-        $loginIdentifier = $credentials['username'] ?? $credentials['email'] ?? null;
-        
-        // 1. Cari user by username atau email
+        $loginIdentifier = trim((string) ($credentials['username'] ?? $credentials['email'] ?? ''));
+
+        // 1. Cari user by username, email, atau NIP
         $user = User::where('username', $loginIdentifier)
             ->orWhere('email', $loginIdentifier)
+            ->orWhere('nip', $loginIdentifier)
             ->first();
 
         // 2. Verifikasi password & status aktif
         if (!$user || !Hash::check($credentials['password'], $user->password)) {
-            return $this->error('Username atau email atau password salah.', null, 401);
+            return $this->error('NIP, email, atau password salah.', null, 401);
         }
 
         if (!$user->is_active) {
