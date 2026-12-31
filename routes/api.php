@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\BuildingController;
 use App\Http\Controllers\Api\V1\RoomController;
 use App\Http\Controllers\Api\V1\RoomAreaController;
+use App\Http\Controllers\Api\V1\DepartmentController;
 use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\ChecklistItemController;
 use App\Http\Controllers\Api\V1\ScheduleController;
@@ -69,6 +70,12 @@ Route::prefix('v1')->group(function () {
             Route::put('room-areas/{id}', [RoomAreaController::class, 'update']);
             Route::patch('room-areas/{id}', [RoomAreaController::class, 'update']);
             Route::delete('room-areas/{id}', [RoomAreaController::class, 'destroy']);
+
+            // Modul Departemen - Write
+            Route::post('departments', [DepartmentController::class, 'store']);
+            Route::put('departments/{id}', [DepartmentController::class, 'update']);
+            Route::patch('departments/{id}', [DepartmentController::class, 'update']);
+            Route::delete('departments/{id}', [DepartmentController::class, 'destroy']);
 
             // Modul Item Checklist - Write
             Route::post('checklist-items', [ChecklistItemController::class, 'store']);
@@ -135,6 +142,7 @@ Route::prefix('v1')->group(function () {
         Route::get('rooms/{id}', [RoomController::class, 'show']);
         Route::get('room-areas', [RoomAreaController::class, 'index']);
         Route::get('room-areas/{id}', [RoomAreaController::class, 'show']);
+        Route::get('departments', [DepartmentController::class, 'index']);
         Route::get('checklist-items', [ChecklistItemController::class, 'index']);
         Route::get('checklist-items/{id}', [ChecklistItemController::class, 'show']);
         Route::get('checklist-templates', [ChecklistTemplateController::class, 'index']);
