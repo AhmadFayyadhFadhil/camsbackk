@@ -224,7 +224,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('findings/{id}/status', [FindingController::class, 'updateStatus'])
             ->middleware('role:admin,supervisor,cs,ob');
         Route::delete('findings/{id}', [FindingController::class, 'destroy'])
-            ->middleware('role:admin,supervisor,pic');
+            ->middleware('role:admin,supervisor');
 
         // Modul Notifikasi (SSE & History)
         Route::get('notifications/stream', [NotificationController::class, 'stream']);
@@ -236,7 +236,6 @@ Route::prefix('v1')->group(function () {
 
         // Modul Dashboard (Analitik per Role)
         Route::get('dashboard/supervisor', [DashboardController::class, 'supervisor'])->middleware('role:admin,supervisor');
-        Route::get('dashboard/pic', [DashboardController::class, 'pic'])->middleware('role:pic');
         Route::get('dashboard/cs', [DashboardController::class, 'cs'])->middleware('role:cs');
         Route::get('dashboard/ob', [DashboardController::class, 'ob'])->middleware('role:admin,ob');
         Route::get('dashboard/buildings/{id}', [DashboardController::class, 'buildingDetails']);
@@ -246,7 +245,7 @@ Route::prefix('v1')->group(function () {
         Route::post('reports/export/excel', [ReportController::class, 'exportExcel']);
         Route::post('reports/export/findings-pdf', [ReportController::class, 'exportFindingsPdf']);
         Route::post('reports/export/findings-excel', [ReportController::class, 'exportFindingsExcel']);
-        Route::get('audit-logs', [ReportController::class, 'auditLogs'])->middleware('role:admin,supervisor,pic,cs');
+        Route::get('audit-logs', [ReportController::class, 'auditLogs'])->middleware('role:admin,supervisor,cs');
 
         // Modul Pengaturan Sistem (System Settings)
         Route::get('settings', [SystemSettingController::class, 'index'])->middleware('role:admin,supervisor');

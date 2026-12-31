@@ -146,8 +146,13 @@
                 <tr>
                     <td align="center">{{ $index + 1 }}</td>
                     <td>{{ $f->created_at?->toDateString() ?? '-' }}</td>
-                    <td>{{ $f->room?->building?->nama_gedung ?? '-' }}</td>
-                    <td>{{ $f->room?->nama_ruangan ?? '-' }}</td>
+                    <td>{{ $f->room?->building?->nama_gedung ?? 'Di Luar Master' }}</td>
+                    <td>
+                        {{ $f->room?->nama_ruangan ?? ($f->manual_location ?? '-') }}
+                        @if($f->reporter_name)
+                            <br><span style="font-size: 7px; color: #555;">Pelapor: {{ $f->reporter_name }}{{ $f->reporter_department ? " ({$f->reporter_department})" : '' }}</span>
+                        @endif
+                    </td>
                     <td>{{ $f->deskripsi }}</td>
                     <td align="center">
                         <span class="badge {{ $f->prioritas?->value === 'high' ? 'badge-danger' : ($f->prioritas?->value === 'medium' ? 'badge-warning' : 'badge-info') }}">

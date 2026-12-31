@@ -526,6 +526,11 @@ class VerificationWorkflowService
         $action = $user ? $this->actionFor($user, $submission) : null;
         $requiresOnsite = $user ? $this->requiresOnsiteCheck($user, $submission) : false;
 
+        $submission->loadMissing(['task.shift', 'task.room.building']);
+        $shiftCode = strtoupper((string) ($submission->task?->shift?->kode_shift ?? ''));
+        $buildingCode = strtoupper((string) ($submission->task?->room?->building?->kode_gedung ?? ''));
+        $allowNextMorningCheck = str_starts_with($shiftCode, 'S') && $buildingCode === 'GD-A';
+
         return [
             'stage' => $stage->value,
             'stage_label' => self::stageLabel($stage),
@@ -555,6 +560,7 @@ class VerificationWorkflowService
             'can_act' => $action !== null,
             'action' => $action,
             'requires_onsite' => $requiresOnsite,
+            'allow_next_morning_check' => $allowNextMorningCheck,
         ];
     }
 

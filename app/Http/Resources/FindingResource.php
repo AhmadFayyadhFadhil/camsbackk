@@ -9,11 +9,16 @@ class FindingResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $locationLabel = $this->room?->nama_ruangan
+            ?? ($this->manual_location ? "{$this->manual_location} (Manual)" : '-');
+
         return [
             'id' => $this->id,
             'room_id' => $this->room_id,
             'room_name' => $this->room?->nama_ruangan,
             'room_code' => $this->room?->kode_ruangan,
+            'manual_location' => $this->manual_location,
+            'location_label' => $locationLabel,
             'room_asset_id' => $this->room_asset_id,
             'asset_name' => $this->asset?->nama_aset,
             'asset_code' => $this->asset?->kode_aset,
@@ -26,9 +31,9 @@ class FindingResource extends JsonResource
             'category_name' => $this->category?->nama_kategori,
             'category_code' => $this->category?->kode_kategori,
             'reported_by' => $this->reported_by,
-            'reporter_name' => $this->reporter?->full_name,
-            'pic_id' => $this->room?->pic_user_id,
-            'pic_name' => $this->room?->pic?->full_name,
+            'reporter_name' => $this->reporter_name ?: $this->reporter?->full_name,
+            'reporter_department' => $this->reporter_department,
+            'reporter_account_name' => $this->reporter?->full_name,
             'deskripsi' => $this->deskripsi,
             'prioritas' => $this->prioritas?->value,
             'status' => $this->status?->value,
@@ -46,7 +51,6 @@ class FindingResource extends JsonResource
                 'id' => $this->room->id,
                 'name' => $this->room->nama_ruangan,
                 'code' => $this->room->kode_ruangan,
-                'pic_user_id' => $this->room->pic_user_id,
                 'building' => $this->room->building ? [
                     'id' => $this->room->building->id,
                     'name' => $this->room->building->nama_gedung,

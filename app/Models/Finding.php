@@ -17,9 +17,12 @@ class Finding extends Model
 
     protected $fillable = [
         'room_id',
+        'manual_location',
         'room_asset_id',
         'finding_category_id',
         'reported_by',
+        'reporter_name',
+        'reporter_department',
         'assigned_to',
         'assigned_to_external',
         'assigned_at',
