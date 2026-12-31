@@ -23,6 +23,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'username',
+        'nip',
         'email',
         'password',
         'full_name',
@@ -32,6 +33,7 @@ class User extends Authenticatable
         'last_login_at',
         'supervisor_level',
         'is_on_duty',
+        'employment_type',
     ];
 
     protected $hidden = [
@@ -63,7 +65,8 @@ class User extends Authenticatable
     }
 
     /**
-     * Level hierarki Supervisor (head | verifier | operational). Null bila bukan supervisor / belum diatur.
+     * Level hierarki Supervisor (supervisi_1 | supervisi_2 | supervisi_3 | supervisi_4).
+     * Null bila bukan supervisor / belum diatur.
      */
     public function supervisorLevel(): ?SupervisorLevelEnum
     {
@@ -73,22 +76,46 @@ class User extends Authenticatable
         return SupervisorLevelEnum::tryFrom($this->supervisor_level);
     }
 
-    /** Pak Winaryo: Supervisor tertinggi (approval akhir). */
+    /** Supervisi 1 (Kusnan Suhudi): Verifikator lapangan, wajib cek ke lokasi. */
+    public function isSupervisi1(): bool
+    {
+        return $this->supervisorLevel() === SupervisorLevelEnum::SUPERVISI_1;
+    }
+
+    /** Supervisi 2 (Winaryo): Approver tahap 2 (dari ruangan) & backup saat S1 tidak bertugas. */
+    public function isSupervisi2(): bool
+    {
+        return $this->supervisorLevel() === SupervisorLevelEnum::SUPERVISI_2;
+    }
+
+    /** Supervisi 3 (Denny Herlambang): Approver tahap 3 (dari ruangan). */
+    public function isSupervisi3(): bool
+    {
+        return $this->supervisorLevel() === SupervisorLevelEnum::SUPERVISI_3;
+    }
+
+    /** Supervisi 4 (Melodi Bella Astria): Approver akhir / tertinggi (dari ruangan). */
+    public function isSupervisi4(): bool
+    {
+        return $this->supervisorLevel() === SupervisorLevelEnum::SUPERVISI_4;
+    }
+
+    /** Alias kompatibilitas: Supervisi tertinggi (S4). */
     public function isHeadSupervisor(): bool
     {
-        return $this->supervisorLevel() === SupervisorLevelEnum::HEAD;
+        return $this->isSupervisi4();
     }
 
-    /** Pak Kusnan: Supervisor Verifikator Checklist Harian. */
+    /** Alias kompatibilitas: Supervisor Verifikator lapangan (S1). */
     public function isVerifierSupervisor(): bool
     {
-        return $this->supervisorLevel() === SupervisorLevelEnum::VERIFIER;
+        return $this->isSupervisi1();
     }
 
-    /** Pak Denny: Supervisor operasional (tanpa hak verifikasi/approval Checklist Harian). */
-    public function isOperationalSupervisor(): bool
+    /** OB Harian / tidak terikat jadwal shift tetap (mis. Nur Hidayat). */
+    public function isDailyWorker(): bool
     {
-        return $this->supervisorLevel() === SupervisorLevelEnum::OPERATIONAL;
+        return $this->employment_type === 'harian';
     }
 
     public function userRoles(): HasMany

@@ -25,9 +25,12 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
- * Workflow Checklist Harian:
- *   CS submit -> Supervisor Verifikator (Pak Kusnan) -> Supervisor tertinggi (Pak Winaryo) approval akhir -> Selesai
- * PIC Ruangan tidak terlibat. Pak Denny (operational) hanya dapat melihat antrean.
+ * Workflow Checklist Harian (4 Jenjang Approver):
+ *   CS submit
+ *     -> Supervisi 1 (Kusnan Suhudi) — WAJIB cek fisik lokasi (GPS + foto inspeksi)
+ *     -> Supervisi 2 (Winaryo)       — approve dari ruangan (backup bila S1 off / overdue)
+ *     -> Supervisi 3 (Denny)         — approve dari ruangan
+ *     -> Supervisi 4 (Melodi)        — approver akhir dari ruangan -> Selesai
  */
 class VerificationController extends Controller
 {
@@ -50,7 +53,7 @@ class VerificationController extends Controller
             return $this->error('Akses ditolak.', [], 403);
         }
 
-        $defaultScope = ($user->isVerifierSupervisor() || $user->isHeadSupervisor()) ? 'mine' : 'all';
+        $defaultScope = ($user->supervisorLevel() !== null) ? 'mine' : 'all';
         $scope = $request->get('scope', $defaultScope) === 'all' ? 'all' : 'mine';
 
         $query = $this->workflow->pendingQuery($user, $scope)
@@ -61,6 +64,8 @@ class VerificationController extends Controller
                 'latestVerification',
                 'verifier:id,full_name',
                 'verifiedByUser:id,full_name',
+                'supervisi2Approver:id,full_name',
+                'supervisi3Approver:id,full_name',
                 'finalApprover:id,full_name',
                 'redirects.fromUser:id,full_name',
                 'redirects.toUser:id,full_name',
@@ -172,7 +177,8 @@ class VerificationController extends Controller
             return $this->denyAction($submission);
         }
 
-        $isVerifyStage = $action === VerificationWorkflowService::ACTION_VERIFY;
+        // Hanya Supervisi 1 (Kusnan) yang wajib cek lokasi (foto inspeksi + QR/GPS)
+        $requiresOnsite = $this->workflow->requiresOnsiteCheck($user, $submission);
 
         $rules = [
             'notes' => ['nullable', 'string'],
@@ -180,7 +186,7 @@ class VerificationController extends Controller
             'sla_ratings.*.sla_parameter_id' => ['required_with:sla_ratings', 'uuid', 'exists:sla_parameters,id'],
             'sla_ratings.*.nilai' => ['required_with:sla_ratings', 'string'],
         ];
-        if ($isVerifyStage) {
+        if ($requiresOnsite) {
             $rules += [
                 'room_qr_code' => ['nullable', 'string'],
                 'foto_inspeksi' => ['required', 'image', 'max:10240'],
@@ -191,11 +197,11 @@ class VerificationController extends Controller
             ];
         }
         $request->validate($rules, [
-            'foto_inspeksi.required' => 'Foto bukti inspeksi fisik ruangan wajib dilampirkan sebelum menyetujui laporan.',
+            'foto_inspeksi.required' => 'Foto bukti inspeksi fisik ruangan wajib dilampirkan oleh Supervisi 1 sebelum menyetujui laporan.',
         ]);
 
-        // QR & GPS hanya relevan pada inspeksi fisik (tahap verifikasi)
-        if ($isVerifyStage) {
+        // QR & GPS hanya wajib pada inspeksi fisik Supervisi 1
+        if ($requiresOnsite) {
             $expectedRoom = $submission->task?->room;
 
             if ($request->filled('room_qr_code') && $expectedRoom) {
@@ -248,20 +254,24 @@ class VerificationController extends Controller
             }
 
             $isVerifyStage = $action === VerificationWorkflowService::ACTION_VERIFY;
-            // Pak Winaryo yang menangani laporan dialihkan: verifikasi dan approval akhir selesai dalam satu aksi
-            $completesNow = !$isVerifyStage || $user->isHeadSupervisor();
+            $requiresOnsite = $this->workflow->requiresOnsiteCheck($user, $submission);
             $now = now();
 
             $fotoInspeksiPath = null;
-            if ($isVerifyStage && $request->hasFile('foto_inspeksi')) {
+            if ($requiresOnsite && $request->hasFile('foto_inspeksi')) {
                 $fotoInspeksiPath = $request->file('foto_inspeksi')->store('inspections', 'public');
             }
 
-            $defaultNote = $isVerifyStage
-                ? 'Laporan disetujui setelah cek fisik di lokasi.'
-                : 'Laporan disetujui (approval akhir).';
+            $defaultNote = match ($action) {
+                VerificationWorkflowService::ACTION_VERIFY => $requiresOnsite
+                    ? 'Laporan disetujui Supervisi 1 setelah cek fisik di lokasi.'
+                    : 'Laporan disetujui Supervisi 2 (pengalihan dari Supervisi 1, dari ruangan).',
+                VerificationWorkflowService::ACTION_APPROVE_S2 => 'Laporan disetujui Supervisi 2 dari ruangan.',
+                VerificationWorkflowService::ACTION_APPROVE_S3 => 'Laporan disetujui Supervisi 3 dari ruangan.',
+                default => 'Laporan disetujui Supervisi 4 (approval akhir).',
+            };
 
-            $createVerification = function (string $stage, ?string $photoPath) use ($request, $submission, $user, $now, $defaultNote, $isVerifyStage) {
+            $createVerification = function (string $stage, ?string $photoPath) use ($request, $submission, $user, $now, $defaultNote, $requiresOnsite) {
                 return Verification::create([
                     'id' => (string) Str::uuid(),
                     'submission_id' => $submission->id,
@@ -271,12 +281,12 @@ class VerificationController extends Controller
                     'status' => 'approved',
                     'catatan_perbaikan' => $request->notes ?? $defaultNote,
                     'foto_inspeksi_path' => $photoPath,
-                    'qr_scanned_at' => $isVerifyStage && $stage === 'verification'
+                    'qr_scanned_at' => $requiresOnsite && $stage === 'verification'
                         ? ($request->filled('qr_scanned_at') ? Carbon::parse($request->qr_scanned_at) : $now)
                         : null,
-                    'latitude' => $isVerifyStage && $stage === 'verification' ? $request->latitude : null,
-                    'longitude' => $isVerifyStage && $stage === 'verification' ? $request->longitude : null,
-                    'is_onsite_verified' => $isVerifyStage && $stage === 'verification'
+                    'latitude' => $requiresOnsite && $stage === 'verification' ? $request->latitude : null,
+                    'longitude' => $requiresOnsite && $stage === 'verification' ? $request->longitude : null,
+                    'is_onsite_verified' => $requiresOnsite && $stage === 'verification'
                         ? $request->boolean('is_onsite_verified', true)
                         : false,
                     'verified_at' => $now,
@@ -284,26 +294,60 @@ class VerificationController extends Controller
             };
 
             $oldSubData = $submission->toArray();
-            $verification = null;
 
-            if ($isVerifyStage) {
+            if ($action === VerificationWorkflowService::ACTION_VERIFY) {
                 $verification = $createVerification('verification', $fotoInspeksiPath);
+                $this->storeSlaRatings($request, $verification);
+
+                if ($user->isSupervisi2()) {
+                    // Pengalihan dari S1 ke S2: sekaligus melewati tahap S1 dan S2 -> lanjut ke S3
+                    $submission->update([
+                        'verification_stage' => VerificationStageEnum::PENDING_SUPERVISI_3->value,
+                        'verified_at' => $now,
+                        'verified_by' => $user->id,
+                        'supervisi_2_approved_at' => $now,
+                        'supervisi_2_approved_by' => $user->id,
+                    ]);
+                    $this->workflow->notifyNextApprover($this->workflow->supervisi3(), $submission, 'Approval Supervisi 3');
+                    $message = 'Laporan berhasil disetujui (pengalihan S1/S2) dan diteruskan ke Supervisi 3.';
+                } else {
+                    $submission->update([
+                        'verification_stage' => VerificationStageEnum::PENDING_SUPERVISI_2->value,
+                        'verified_at' => $now,
+                        'verified_by' => $user->id,
+                    ]);
+                    $this->workflow->notifyNextApprover($this->workflow->supervisi2(), $submission, 'Approval Supervisi 2');
+                    $message = 'Laporan berhasil diverifikasi Supervisi 1 dan diteruskan ke Supervisi 2.';
+                }
+
+                AuditLogService::log('VERIFY_SUBMISSION_APPROVE', 'verifications', $verification->id, null, $verification->toArray());
+            } elseif ($action === VerificationWorkflowService::ACTION_APPROVE_S2) {
+                $verification = $createVerification('supervisi_2', null);
+                $this->storeSlaRatings($request, $verification);
+
+                $submission->update([
+                    'verification_stage' => VerificationStageEnum::PENDING_SUPERVISI_3->value,
+                    'supervisi_2_approved_at' => $now,
+                    'supervisi_2_approved_by' => $user->id,
+                ]);
+                $this->workflow->notifyNextApprover($this->workflow->supervisi3(), $submission, 'Approval Supervisi 3');
+                AuditLogService::log('SUPERVISI_2_APPROVE_SUBMISSION', 'verifications', $verification->id, null, $verification->toArray());
+                $message = 'Laporan berhasil disetujui Supervisi 2 dan diteruskan ke Supervisi 3.';
+            } elseif ($action === VerificationWorkflowService::ACTION_APPROVE_S3) {
+                $verification = $createVerification('supervisi_3', null);
                 $this->storeSlaRatings($request, $verification);
 
                 $submission->update([
                     'verification_stage' => VerificationStageEnum::PENDING_FINAL_APPROVAL->value,
-                    'verified_at' => $now,
-                    'verified_by' => $user->id,
+                    'supervisi_3_approved_at' => $now,
+                    'supervisi_3_approved_by' => $user->id,
                 ]);
-
-                AuditLogService::log('VERIFY_SUBMISSION_APPROVE', 'verifications', $verification->id, null, $verification->toArray());
-            }
-
-            if ($completesNow) {
+                $this->workflow->notifyFinalApprovalNeeded($submission);
+                AuditLogService::log('SUPERVISI_3_APPROVE_SUBMISSION', 'verifications', $verification->id, null, $verification->toArray());
+                $message = 'Laporan berhasil disetujui Supervisi 3 dan diteruskan ke Supervisi 4 (Approver Akhir).';
+            } else {
                 $finalVerification = $createVerification('final_approval', null);
-                if (!$isVerifyStage) {
-                    $this->storeSlaRatings($request, $finalVerification);
-                }
+                $this->storeSlaRatings($request, $finalVerification);
 
                 $submission->update([
                     'status' => SubmissionStatusEnum::APPROVED,
@@ -319,7 +363,7 @@ class VerificationController extends Controller
                     $submission->cs_user_id,
                     'checklist_approved',
                     'Laporan Disetujui: ' . ($room?->nama_ruangan ?? 'Ruangan'),
-                    'Laporan kebersihan Anda untuk ruang ' . ($room?->nama_ruangan ?? '') . ' telah disetujui.',
+                    'Laporan kebersihan Anda untuk ruang ' . ($room?->nama_ruangan ?? '') . ' telah disetujui penuh oleh Supervisi 4.',
                     [
                         'submission_id' => $submission->id,
                         'room_name' => $room?->nama_ruangan,
@@ -332,16 +376,19 @@ class VerificationController extends Controller
                 AuditLogService::log('FINAL_APPROVE_SUBMISSION', 'verifications', $finalVerification->id, null, $finalVerification->toArray());
                 AuditLogService::log('UPDATE_SUBMISSION_STATUS_TO_APPROVED', 'checklist_submissions', $submission->id, $oldSubData, $submission->fresh()->toArray());
 
-                $message = 'Laporan kebersihan berhasil disetujui (approval akhir selesai).';
-            } else {
-                $this->workflow->notifyFinalApprovalNeeded($submission);
-                AuditLogService::log('UPDATE_SUBMISSION_STAGE_TO_PENDING_FINAL_APPROVAL', 'checklist_submissions', $submission->id, $oldSubData, $submission->fresh()->toArray());
-
-                $message = 'Laporan berhasil diverifikasi dan diteruskan ke Supervisor tertinggi untuk approval akhir.';
+                $message = 'Laporan kebersihan berhasil disetujui (approval akhir Supervisi 4 selesai).';
             }
 
             return $this->success(
-                new ChecklistSubmissionResource($submission->fresh()->load(['results.checklistItem', 'latestVerification'])),
+                new ChecklistSubmissionResource($submission->fresh()->load([
+                    'results.checklistItem',
+                    'latestVerification',
+                    'verifier:id,full_name',
+                    'verifiedByUser:id,full_name',
+                    'supervisi2Approver:id,full_name',
+                    'supervisi3Approver:id,full_name',
+                    'finalApprover:id,full_name',
+                ])),
                 $message
             );
         });
@@ -371,7 +418,12 @@ class VerificationController extends Controller
                 return $this->denyAction($submission);
             }
 
-            $stage = $action === VerificationWorkflowService::ACTION_FINAL_APPROVE ? 'final_approval' : 'verification';
+            $stage = match ($action) {
+                VerificationWorkflowService::ACTION_APPROVE_S2 => 'supervisi_2',
+                VerificationWorkflowService::ACTION_APPROVE_S3 => 'supervisi_3',
+                VerificationWorkflowService::ACTION_FINAL_APPROVE => 'final_approval',
+                default => 'verification',
+            };
 
             $verification = Verification::create([
                 'id' => (string) Str::uuid(),
@@ -444,9 +496,12 @@ class VerificationController extends Controller
         }
 
         $stage = $submission->effectiveStage();
-        $message = $stage === VerificationStageEnum::PENDING_FINAL_APPROVAL
-            ? 'Laporan ini menunggu approval akhir Supervisor tertinggi. Anda tidak memiliki wewenang untuk menindaklanjutinya.'
-            : 'Laporan ini bukan bagian dari antrean verifikasi Anda. Hanya Supervisor Verifikator (atau Supervisor tertinggi pada laporan yang dialihkan) yang dapat memverifikasi.';
+        $message = match ($stage) {
+            VerificationStageEnum::PENDING_SUPERVISI_2 => 'Laporan ini menunggu approval Supervisi 2.',
+            VerificationStageEnum::PENDING_SUPERVISI_3 => 'Laporan ini menunggu approval Supervisi 3.',
+            VerificationStageEnum::PENDING_FINAL_APPROVAL => 'Laporan ini menunggu approval akhir Supervisi 4.',
+            default => 'Laporan ini bukan bagian dari antrean verifikasi Anda. Hanya Supervisi 1 (atau Supervisi 2 pada laporan yang dialihkan) yang dapat memverifikasi.',
+        };
 
         return $this->error($message, [], 403);
     }

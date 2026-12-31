@@ -17,6 +17,7 @@ class UserResource extends JsonResource
         return [
             'id' => $this->id,
             'username' => $this->username,
+            'nip' => $this->nip,
             'email' => $this->email,
             'name' => $this->full_name,
             'full_name' => $this->full_name,
@@ -24,8 +25,9 @@ class UserResource extends JsonResource
             'foto_profile' => $this->foto_profile ? url('api/v1/auth/avatar/' . $this->id) . '?v=' . ($this->updated_at?->timestamp ?? time()) : null,
             'avatar_url' => $this->foto_profile ? url('api/v1/auth/avatar/' . $this->id) . '?v=' . ($this->updated_at?->timestamp ?? time()) : null,
             'is_active' => (bool)$this->is_active,
+            'employment_type' => $this->employment_type ?? 'tetap',
             'supervisor_level' => $this->supervisorLevel()?->value,
-            'is_on_duty' => $this->supervisorLevel() === \App\Enums\SupervisorLevelEnum::VERIFIER ? (bool)$this->is_on_duty : null,
+            'is_on_duty' => $this->supervisorLevel() === \App\Enums\SupervisorLevelEnum::SUPERVISI_1 ? (bool)$this->is_on_duty : null,
             'last_login_at' => $this->last_login_at?->toIso8601String(),
             'roles' => $this->roles->map(fn($r) => $r->name === 'cs' ? 'cleaning_service' : $r->name)->unique()->values(),
             'is_on_shift' => (function() {

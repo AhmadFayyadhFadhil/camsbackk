@@ -58,6 +58,15 @@ class UserRequest extends FormRequest
             $this->merge(['supervisor_level' => null]);
         }
 
+        if ($this->has('nip')) {
+            $nip = is_string($this->input('nip')) ? trim($this->input('nip')) : $this->input('nip');
+            $this->merge(['nip' => ($nip === '' || $nip === null) ? null : $nip]);
+        }
+
+        if ($this->has('employment_type') && $this->input('employment_type') === '') {
+            $this->merge(['employment_type' => null]);
+        }
+
         // 4. Handle is_active boolean conversion
         if ($this->has('is_active')) {
             $this->merge([
@@ -74,6 +83,7 @@ class UserRequest extends FormRequest
 
         return [
             'username' => ['required', 'string', 'max:50', 'unique:users,username,' . $id],
+            'nip' => ['nullable', 'string', 'max:30', 'unique:users,nip,' . $id],
             'email' => ['required', 'email', 'max:255', 'unique:users,email,' . $id],
             'password' => $isCreate
                 ? ['required', 'string', 'min:8', 'regex:/^(?=.*[a-zA-Z])(?=.*\d)(?=.*[\W_]).+$/']
@@ -83,8 +93,9 @@ class UserRequest extends FormRequest
             'roles' => ['required', 'array'],
             'roles.*' => ['required', 'string', 'exists:roles,name'],
             'is_active' => ['nullable', 'boolean'],
-            // Level hierarki Supervisor (head = Pak Winaryo, verifier = Pak Kusnan, operational = Pak Denny)
-            'supervisor_level' => ['nullable', 'string', 'in:head,verifier,operational'],
+            'employment_type' => ['nullable', 'string', 'in:tetap,outsourcing,harian'],
+            // Level hierarki Supervisor: 1 (terendah, cek lokasi) s/d 4 (tertinggi, approver akhir)
+            'supervisor_level' => ['nullable', 'string', 'in:supervisi_1,supervisi_2,supervisi_3,supervisi_4'],
         ];
     }
 

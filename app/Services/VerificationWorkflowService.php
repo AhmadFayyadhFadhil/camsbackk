@@ -17,19 +17,23 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Inti workflow verifikasi Checklist Harian Cleaning Service:
+ * Inti workflow verifikasi Checklist Harian Cleaning Service (4 Jenjang Approver):
  *
- *   CS submit -> Supervisor Verifikator (Pak Kusnan) -> Supervisor Tertinggi (Pak Winaryo)
- *   approval akhir -> Selesai
+ *   CS submit
+ *     -> Supervisi 1: Kusnan Suhudi (NIP. 192) — WAJIB cek fisik lokasi (GPS + foto inspeksi)
+ *     -> Supervisi 2: Winaryo (NIP. 394)       — approve dari ruangan (juga backup bila S1 off / overdue)
+ *     -> Supervisi 3: Denny Herlambang (NIP. 879) — approve dari ruangan
+ *     -> Supervisi 4: Melodi Bella Astria (NIP. 1192) — approver akhir dari ruangan -> Selesai
  *
- * Bila Pak Kusnan tidak bertugas atau melewati SLA (24 jam kalender), laporan dialihkan
- * ke Pak Winaryo. PIC Ruangan tidak terlibat. Pak Denny (operational) tidak punya hak
- * verifikasi maupun approval.
+ * Bila Supervisi 1 (Kusnan) tidak bertugas atau melewati SLA (24 jam kalender),
+ * laporan otomatis dialihkan ke Supervisi 2 (Winaryo), tanpa wajib cek lokasi.
  */
 class VerificationWorkflowService
 {
-    public const ACTION_VERIFY = 'verify';
-    public const ACTION_FINAL_APPROVE = 'final_approve';
+    public const ACTION_VERIFY = 'verify';               // Tahap 1 (S1 Kusnan, atau backup S2 Winaryo)
+    public const ACTION_APPROVE_S2 = 'approve_s2';       // Tahap 2 (S2 Winaryo, dari ruangan)
+    public const ACTION_APPROVE_S3 = 'approve_s3';       // Tahap 3 (S3 Denny, dari ruangan)
+    public const ACTION_FINAL_APPROVE = 'final_approve'; // Tahap 4 (S4 Melodi, approver akhir dari ruangan)
 
     // ------------------------------------------------------------------
     // Konfigurasi & identitas
@@ -56,16 +60,40 @@ class VerificationWorkflowService
             ->first();
     }
 
-    /** Pak Winaryo (Supervisor tertinggi). */
-    public function head(): ?User
+    /** Supervisi 1 (Kusnan Suhudi) — wajib cek lokasi. */
+    public function supervisi1(): ?User
     {
-        return $this->userByLevel(SupervisorLevelEnum::HEAD);
+        return $this->userByLevel(SupervisorLevelEnum::SUPERVISI_1);
     }
 
-    /** Pak Kusnan (Supervisor Verifikator). */
+    /** Supervisi 2 (Winaryo) — approve dari ruangan & backup S1. */
+    public function supervisi2(): ?User
+    {
+        return $this->userByLevel(SupervisorLevelEnum::SUPERVISI_2);
+    }
+
+    /** Supervisi 3 (Denny Herlambang) — approve dari ruangan. */
+    public function supervisi3(): ?User
+    {
+        return $this->userByLevel(SupervisorLevelEnum::SUPERVISI_3);
+    }
+
+    /** Supervisi 4 (Melodi Bella Astria) — approver akhir dari ruangan. */
+    public function supervisi4(): ?User
+    {
+        return $this->userByLevel(SupervisorLevelEnum::SUPERVISI_4);
+    }
+
+    /** Alias kompatibilitas: Supervisi 1 (verifikator lapangan). */
     public function verifier(): ?User
     {
-        return $this->userByLevel(SupervisorLevelEnum::VERIFIER);
+        return $this->supervisi1();
+    }
+
+    /** Alias kompatibilitas: backup pengalihan S1 adalah S2 (Winaryo). */
+    public function head(): ?User
+    {
+        return $this->supervisi2() ?? $this->supervisi4();
     }
 
     public function isOnDuty(?User $verifier): bool
@@ -77,14 +105,10 @@ class VerificationWorkflowService
     // Routing laporan baru / kirim ulang
     // ------------------------------------------------------------------
 
-    /**
-     * Tentukan penangani tahap verifikasi untuk laporan yang baru di-submit (atau di-resubmit).
-     * Aman dipanggil berulang (idempotent) untuk laporan yang belum terarah.
-     */
     public function routeSubmission(ChecklistSubmission $submission, bool $notify = true): void
     {
-        $verifier = $this->verifier();
-        $head = $this->head();
+        $s1 = $this->supervisi1();
+        $backup = $this->supervisi2();
 
         $submittedAt = $submission->submitted_at ?? now();
         $base = [
@@ -92,55 +116,54 @@ class VerificationWorkflowService
             'verification_deadline_at' => $this->deadlineFor($submittedAt),
             'verified_at' => null,
             'verified_by' => null,
+            'supervisi_2_approved_at' => null,
+            'supervisi_2_approved_by' => null,
+            'supervisi_3_approved_at' => null,
+            'supervisi_3_approved_by' => null,
             'final_approved_at' => null,
             'final_approved_by' => null,
             'redirected_at' => null,
             'redirect_reason' => null,
         ];
 
-        if ($this->isOnDuty($verifier)) {
-            $submission->update(array_merge($base, ['verifier_id' => $verifier->id]));
+        if ($this->isOnDuty($s1)) {
+            $submission->update(array_merge($base, ['verifier_id' => $s1->id]));
             if ($notify) {
-                $this->notifySubmitted($verifier, $submission, false);
+                $this->notifySubmitted($s1, $submission, false);
             }
             return;
         }
 
-        if ($head) {
-            // Pak Kusnan tidak bertugas / belum terkonfigurasi: langsung ke Pak Winaryo.
-            $reason = $verifier ? SubmissionRedirect::REASON_VERIFIER_OFF : SubmissionRedirect::REASON_VERIFIER_UNAVAILABLE;
+        if ($backup) {
+            $reason = $s1 ? SubmissionRedirect::REASON_VERIFIER_OFF : SubmissionRedirect::REASON_VERIFIER_UNAVAILABLE;
             $submission->update(array_merge($base, [
-                'verifier_id' => $head->id,
+                'verifier_id' => $backup->id,
                 'redirected_at' => now(),
                 'redirect_reason' => $reason,
             ]));
             SubmissionRedirect::create([
                 'submission_id' => $submission->id,
-                'from_user_id' => $verifier?->id,
-                'to_user_id' => $head->id,
+                'from_user_id' => $s1?->id,
+                'to_user_id' => $backup->id,
                 'reason' => $reason,
                 'redirected_by' => null,
-                'note' => $verifier
-                    ? 'Supervisor Verifikator tidak bertugas saat laporan di-submit.'
-                    : 'Supervisor Verifikator belum terkonfigurasi saat laporan di-submit.',
+                'note' => $s1
+                    ? 'Supervisi 1 tidak bertugas saat laporan di-submit; dialihkan ke Supervisi 2.'
+                    : 'Supervisi 1 belum terkonfigurasi saat laporan di-submit; dialihkan ke Supervisi 2.',
                 'redirected_at' => now(),
             ]);
             if ($notify) {
-                $this->notifySubmitted($head, $submission, true);
+                $this->notifySubmitted($backup, $submission, true);
             }
             return;
         }
 
-        // Tidak ada verifikator maupun Supervisor tertinggi: laporan menunggu, dicatat agar terlihat di log.
         $submission->update(array_merge($base, ['verifier_id' => null]));
-        Log::warning('Workflow verifikasi: Supervisor Verifikator/Supervisor tertinggi belum dikonfigurasi. Jalankan ChecklistVerificationHierarchySeeder.', [
+        Log::warning('Workflow verifikasi: Supervisi 1/2 belum dikonfigurasi.', [
             'submission_id' => $submission->id,
         ]);
     }
 
-    /**
-     * Arahkan laporan antre yang belum punya tahap/penangani (data lama atau akun baru dikonfigurasi).
-     */
     public function assignUnrouted(): int
     {
         $count = 0;
@@ -156,12 +179,8 @@ class VerificationWorkflowService
             ->get();
 
         foreach ($submissions as $submission) {
-            // Jangan menimpa laporan yang sudah lolos verifikasi
-            if ($submission->verification_stage === VerificationStageEnum::PENDING_FINAL_APPROVAL->value) {
-                continue;
-            }
-            if (!$this->verifier() && !$this->head()) {
-                break; // belum ada akun hierarki; hindari loop sia-sia
+            if (!$this->supervisi1() && !$this->supervisi2()) {
+                break;
             }
             $this->routeSubmission($submission);
             $count++;
@@ -175,7 +194,8 @@ class VerificationWorkflowService
     // ------------------------------------------------------------------
 
     /**
-     * Aksi yang boleh dilakukan user pada laporan ini: verify | final_approve | null.
+     * Aksi yang boleh dilakukan user pada laporan ini:
+     * verify | approve_s2 | approve_s3 | final_approve | null
      */
     public function actionFor(User $user, ChecklistSubmission $submission): ?string
     {
@@ -185,35 +205,41 @@ class VerificationWorkflowService
 
         $stage = $submission->effectiveStage();
 
-        if ($stage === VerificationStageEnum::PENDING_VERIFICATION) {
-            if ($user->isVerifierSupervisor()) {
-                return ($submission->verifier_id === null || $submission->verifier_id === $user->id)
-                    ? self::ACTION_VERIFY : null;
-            }
-            if ($user->isHeadSupervisor()) {
-                // Winaryo hanya menangani verifikasi pada laporan yang dialihkan kepadanya.
-                return $submission->verifier_id === $user->id ? self::ACTION_VERIFY : null;
-            }
-            return null;
-        }
-
-        if ($stage === VerificationStageEnum::PENDING_FINAL_APPROVAL) {
-            return $user->isHeadSupervisor() ? self::ACTION_FINAL_APPROVE : null;
-        }
-
-        return null;
+        return match ($stage) {
+            VerificationStageEnum::PENDING_VERIFICATION => (function () use ($user, $submission) {
+                if ($user->isSupervisi1()) {
+                    return ($submission->verifier_id === null || $submission->verifier_id === $user->id)
+                        ? self::ACTION_VERIFY
+                        : null;
+                }
+                if ($user->isSupervisi2() && $submission->verifier_id === $user->id) {
+                    return self::ACTION_VERIFY;
+                }
+                return null;
+            })(),
+            VerificationStageEnum::PENDING_SUPERVISI_2 => $user->isSupervisi2() ? self::ACTION_APPROVE_S2 : null,
+            VerificationStageEnum::PENDING_SUPERVISI_3 => $user->isSupervisi3() ? self::ACTION_APPROVE_S3 : null,
+            VerificationStageEnum::PENDING_FINAL_APPROVAL => $user->isSupervisi4() ? self::ACTION_FINAL_APPROVE : null,
+            default => null,
+        };
     }
 
-    /** Admin & seluruh Supervisor boleh melihat antrean (read-only bila tidak punya aksi). */
+    /** Apakah aksi pada laporan ini wajib cek fisik lokasi (GPS & foto inspeksi)? Hanya Supervisi 1. */
+    public function requiresOnsiteCheck(User $user, ChecklistSubmission $submission): bool
+    {
+        $action = $this->actionFor($user, $submission);
+        return $action === self::ACTION_VERIFY && $user->isSupervisi1();
+    }
+
     public function canViewQueue(User $user): bool
     {
         return $user->hasRole(RoleEnum::ADMIN) || $user->hasRole(RoleEnum::SUPERVISOR);
     }
 
-    /** Hanya Pak Winaryo atau Admin yang boleh mengatur status Pak Kusnan. */
+    /** Admin, Supervisi 2 (Winaryo), atau Supervisi 4 (Melodi) boleh mengatur status bertugas Supervisi 1. */
     public function canManageVerifierDuty(User $user): bool
     {
-        return $user->hasRole(RoleEnum::ADMIN) || $user->isHeadSupervisor();
+        return $user->hasRole(RoleEnum::ADMIN) || $user->isSupervisi2() || $user->isSupervisi4();
     }
 
     // ------------------------------------------------------------------
@@ -228,9 +254,6 @@ class VerificationWorkflowService
         });
     }
 
-    /**
-     * @param string $scope mine = yang dapat saya tindak lanjuti | all = seluruh antrean (read-only)
-     */
     public function pendingQuery(User $user, string $scope = 'mine'): Builder
     {
         $query = ChecklistSubmission::query()->where('status', SubmissionStatusEnum::SUBMITTED);
@@ -239,53 +262,58 @@ class VerificationWorkflowService
             return $query;
         }
 
-        if ($user->isVerifierSupervisor()) {
+        if ($user->isSupervisi1()) {
             return $this->scopePendingVerificationStage($query)->where(function (Builder $q) use ($user) {
                 $q->whereNull('verifier_id')->orWhere('verifier_id', $user->id);
             });
         }
 
-        if ($user->isHeadSupervisor()) {
+        if ($user->isSupervisi2()) {
             return $query->where(function (Builder $q) use ($user) {
-                $q->where('verification_stage', VerificationStageEnum::PENDING_FINAL_APPROVAL->value)
+                $q->where('verification_stage', VerificationStageEnum::PENDING_SUPERVISI_2->value)
                   ->orWhere(function (Builder $q2) use ($user) {
                       $this->scopePendingVerificationStage($q2)->where('verifier_id', $user->id);
                   });
             });
         }
 
+        if ($user->isSupervisi3()) {
+            return $query->where('verification_stage', VerificationStageEnum::PENDING_SUPERVISI_3->value);
+        }
+
+        if ($user->isSupervisi4()) {
+            return $query->where('verification_stage', VerificationStageEnum::PENDING_FINAL_APPROVAL->value);
+        }
+
         return $query->whereRaw('1 = 0');
     }
 
     // ------------------------------------------------------------------
-    // Pengalihan ke Supervisor tertinggi
+    // Pengalihan Supervisi 1 -> Supervisi 2 (Winaryo)
     // ------------------------------------------------------------------
 
-    /**
-     * Alihkan satu laporan ke Pak Winaryo. Idempotent: tidak membuat duplikat bila sudah dialihkan.
-     */
     public function redirectToHead(ChecklistSubmission $submission, string $reason, ?User $actor = null, ?string $note = null): bool
     {
-        $head = $this->head();
-        if (!$head) {
-            Log::warning('Pengalihan dibatalkan: Supervisor tertinggi belum dikonfigurasi.', ['submission_id' => $submission->id]);
+        $backup = $this->supervisi2();
+        if (!$backup) {
+            Log::warning('Pengalihan dibatalkan: Supervisi 2 belum dikonfigurasi.', ['submission_id' => $submission->id]);
             return false;
         }
 
-        return DB::transaction(function () use ($submission, $reason, $actor, $note, $head) {
+        return DB::transaction(function () use ($submission, $reason, $actor, $note, $backup) {
             $fresh = ChecklistSubmission::query()->whereKey($submission->id)->lockForUpdate()->first();
 
             if (!$fresh
                 || $fresh->status !== SubmissionStatusEnum::SUBMITTED
                 || $fresh->effectiveStage() !== VerificationStageEnum::PENDING_VERIFICATION
-                || $fresh->verifier_id === $head->id) {
+                || $fresh->verifier_id === $backup->id) {
                 return false;
             }
 
             $fromId = $fresh->verifier_id;
             $fresh->update([
                 'verification_stage' => VerificationStageEnum::PENDING_VERIFICATION->value,
-                'verifier_id' => $head->id,
+                'verifier_id' => $backup->id,
                 'redirected_at' => now(),
                 'redirect_reason' => $reason,
             ]);
@@ -293,7 +321,7 @@ class VerificationWorkflowService
             SubmissionRedirect::create([
                 'submission_id' => $fresh->id,
                 'from_user_id' => $fromId,
-                'to_user_id' => $head->id,
+                'to_user_id' => $backup->id,
                 'reason' => $reason,
                 'redirected_by' => $actor?->id,
                 'note' => $note,
@@ -305,7 +333,7 @@ class VerificationWorkflowService
                 'checklist_submissions',
                 $fresh->id,
                 ['verifier_id' => $fromId],
-                ['verifier_id' => $head->id, 'reason' => $reason, 'note' => $note, 'by' => $actor?->id ?? 'system']
+                ['verifier_id' => $backup->id, 'reason' => $reason, 'note' => $note, 'by' => $actor?->id ?? 'system']
             );
 
             $fresh->loadMissing(['task.room', 'cs']);
@@ -313,10 +341,10 @@ class VerificationWorkflowService
             $reasonLabel = self::reasonLabel($reason);
 
             NotificationService::send(
-                $head->id,
+                $backup->id,
                 'checklist_redirected',
                 "Pengalihan Verifikasi Laporan Kebersihan: {$roomName}",
-                "Laporan kebersihan ruang {$roomName} dialihkan kepada Anda. Alasan: {$reasonLabel}.",
+                "Laporan kebersihan ruang {$roomName} dialihkan kepada Anda (Supervisi 2). Alasan: {$reasonLabel}.",
                 [
                     'submission_id' => $fresh->id,
                     'room_name' => $roomName,
@@ -329,13 +357,10 @@ class VerificationWorkflowService
         });
     }
 
-    /**
-     * Scheduler: alihkan laporan yang melewati SLA verifikasi (24 jam kalender sejak submit).
-     */
     public function redirectOverdue(): int
     {
-        $head = $this->head();
-        if (!$head) {
+        $backup = $this->supervisi2();
+        if (!$backup) {
             return 0;
         }
 
@@ -345,8 +370,8 @@ class VerificationWorkflowService
         $query = $this->scopePendingVerificationStage(
             ChecklistSubmission::query()->where('status', SubmissionStatusEnum::SUBMITTED)
         )
-            ->where(function (Builder $q) use ($head) {
-                $q->whereNull('verifier_id')->orWhere('verifier_id', '!=', $head->id);
+            ->where(function (Builder $q) use ($backup) {
+                $q->whereNull('verifier_id')->orWhere('verifier_id', '!=', $backup->id);
             })
             ->where(function (Builder $q) use ($now, $legacyCutoff) {
                 $q->where('verification_deadline_at', '<=', $now)
@@ -370,9 +395,6 @@ class VerificationWorkflowService
         return $count;
     }
 
-    /**
-     * Alihkan seluruh laporan antre milik verifikator (dipakai saat verifikator diset tidak bertugas).
-     */
     public function redirectPendingForVerifier(User $verifier, ?User $actor, ?string $note = null): int
     {
         $submissions = $this->scopePendingVerificationStage(
@@ -393,12 +415,9 @@ class VerificationWorkflowService
     }
 
     // ------------------------------------------------------------------
-    // Status ketersediaan Supervisor Verifikator
+    // Status ketersediaan Supervisi 1
     // ------------------------------------------------------------------
 
-    /**
-     * @return array{is_on_duty:bool, redirected:int}
-     */
     public function setVerifierDuty(User $verifier, bool $onDuty, ?string $reason, User $actor, bool $redirectPending = true): array
     {
         $redirected = 0;
@@ -428,7 +447,7 @@ class VerificationWorkflowService
             $redirected = $this->redirectPendingForVerifier(
                 $verifier,
                 $actor,
-                $reason ? "Supervisor Verifikator tidak bertugas: {$reason}" : 'Supervisor Verifikator diset tidak bertugas.'
+                $reason ? "Supervisi 1 tidak bertugas: {$reason}" : 'Supervisi 1 diset tidak bertugas.'
             );
         }
 
@@ -454,9 +473,9 @@ class VerificationWorkflowService
     public static function reasonLabel(?string $reason): ?string
     {
         return match ($reason) {
-            SubmissionRedirect::REASON_VERIFIER_OFF => 'Supervisor Verifikator tidak bertugas',
+            SubmissionRedirect::REASON_VERIFIER_OFF => 'Supervisi 1 tidak bertugas',
             SubmissionRedirect::REASON_SLA_OVERDUE => 'Melewati SLA verifikasi ' . self::slaHours() . ' jam kalender',
-            SubmissionRedirect::REASON_VERIFIER_UNAVAILABLE => 'Supervisor Verifikator belum tersedia',
+            SubmissionRedirect::REASON_VERIFIER_UNAVAILABLE => 'Supervisi 1 belum tersedia',
             default => null,
         };
     }
@@ -464,19 +483,24 @@ class VerificationWorkflowService
     public static function stageLabel(VerificationStageEnum $stage): string
     {
         return match ($stage) {
-            VerificationStageEnum::PENDING_VERIFICATION => 'Menunggu Verifikasi Supervisor',
-            VerificationStageEnum::PENDING_FINAL_APPROVAL => 'Menunggu Approval Akhir',
+            VerificationStageEnum::PENDING_VERIFICATION => 'Menunggu Verifikasi Supervisi 1 (Cek Lokasi)',
+            VerificationStageEnum::PENDING_SUPERVISI_2 => 'Menunggu Approval Supervisi 2',
+            VerificationStageEnum::PENDING_SUPERVISI_3 => 'Menunggu Approval Supervisi 3',
+            VerificationStageEnum::PENDING_FINAL_APPROVAL => 'Menunggu Approval Akhir Supervisi 4',
             VerificationStageEnum::COMPLETED => 'Selesai',
             VerificationStageEnum::REJECTED => 'Dikembalikan ke CS',
         };
     }
 
-    /**
-     * Blok `workflow` untuk response API.
-     */
     public function describe(ChecklistSubmission $submission, ?User $user = null): array
     {
-        $submission->loadMissing(['verifier:id,full_name', 'verifiedByUser:id,full_name', 'finalApprover:id,full_name']);
+        $submission->loadMissing([
+            'verifier:id,full_name',
+            'verifiedByUser:id,full_name',
+            'supervisi2Approver:id,full_name',
+            'supervisi3Approver:id,full_name',
+            'finalApprover:id,full_name',
+        ]);
 
         $stage = $submission->effectiveStage();
         $deadline = $submission->verification_deadline_at
@@ -489,6 +513,7 @@ class VerificationWorkflowService
             : $submission->redirects()->with(['fromUser:id,full_name', 'toUser:id,full_name', 'actor:id,full_name'])->latest('redirected_at')->first();
 
         $action = $user ? $this->actionFor($user, $submission) : null;
+        $requiresOnsite = $user ? $this->requiresOnsiteCheck($user, $submission) : false;
 
         return [
             'stage' => $stage->value,
@@ -510,20 +535,24 @@ class VerificationWorkflowService
             'submitted_at' => $submission->submitted_at?->toIso8601String(),
             'verified_at' => $submission->verified_at?->toIso8601String(),
             'verified_by_name' => $submission->verifiedByUser?->full_name,
+            'supervisi_2_approved_at' => $submission->supervisi_2_approved_at?->toIso8601String(),
+            'supervisi_2_approved_by_name' => $submission->supervisi2Approver?->full_name,
+            'supervisi_3_approved_at' => $submission->supervisi_3_approved_at?->toIso8601String(),
+            'supervisi_3_approved_by_name' => $submission->supervisi3Approver?->full_name,
             'final_approved_at' => $submission->final_approved_at?->toIso8601String(),
             'final_approved_by_name' => $submission->finalApprover?->full_name,
             'can_act' => $action !== null,
             'action' => $action,
+            'requires_onsite' => $requiresOnsite,
         ];
     }
 
-    /**
-     * Ringkasan untuk panel status & dashboard.
-     */
     public function summary(User $user): array
     {
-        $verifier = $this->verifier();
-        $head = $this->head();
+        $s1 = $this->supervisi1();
+        $s2 = $this->supervisi2();
+        $s3 = $this->supervisi3();
+        $s4 = $this->supervisi4();
         $now = now();
 
         $pendingAll = ChecklistSubmission::query()->where('status', SubmissionStatusEnum::SUBMITTED);
@@ -537,18 +566,18 @@ class VerificationWorkflowService
               });
         })->count();
 
-        $lastLog = $verifier
-            ? VerifierDutyLog::query()->where('user_id', $verifier->id)->with('changer:id,full_name')->latest('changed_at')->first()
+        $lastLog = $s1
+            ? VerifierDutyLog::query()->where('user_id', $s1->id)->with('changer:id,full_name')->latest('changed_at')->first()
             : null;
 
         return [
             'sla_hours' => self::slaHours(),
             'my_level' => $user->supervisorLevel()?->value,
             'can_manage_verifier_duty' => $this->canManageVerifierDuty($user),
-            'verifier' => $verifier ? [
-                'id' => $verifier->id,
-                'name' => $verifier->full_name,
-                'is_on_duty' => (bool) $verifier->is_on_duty,
+            'verifier' => $s1 ? [
+                'id' => $s1->id,
+                'name' => $s1->full_name,
+                'is_on_duty' => (bool) $s1->is_on_duty,
                 'last_change' => $lastLog ? [
                     'is_on_duty' => $lastLog->is_on_duty,
                     'reason' => $lastLog->reason,
@@ -556,10 +585,20 @@ class VerificationWorkflowService
                     'changed_at' => $lastLog->changed_at?->toIso8601String(),
                 ] : null,
             ] : null,
-            'head' => $head ? ['id' => $head->id, 'name' => $head->full_name] : null,
+            'head' => $s4 ? ['id' => $s4->id, 'name' => $s4->full_name] : null,
+            'supervisors' => [
+                'supervisi_1' => $s1 ? ['id' => $s1->id, 'name' => $s1->full_name, 'nip' => $s1->nip, 'is_on_duty' => (bool) $s1->is_on_duty] : null,
+                'supervisi_2' => $s2 ? ['id' => $s2->id, 'name' => $s2->full_name, 'nip' => $s2->nip] : null,
+                'supervisi_3' => $s3 ? ['id' => $s3->id, 'name' => $s3->full_name, 'nip' => $s3->nip] : null,
+                'supervisi_4' => $s4 ? ['id' => $s4->id, 'name' => $s4->full_name, 'nip' => $s4->nip] : null,
+            ],
             'counts' => [
                 'my_queue' => $this->pendingQuery($user, 'mine')->count(),
                 'pending_verification' => (clone $pendingVerification)->count(),
+                'pending_supervisi_2' => (clone $pendingAll)
+                    ->where('verification_stage', VerificationStageEnum::PENDING_SUPERVISI_2->value)->count(),
+                'pending_supervisi_3' => (clone $pendingAll)
+                    ->where('verification_stage', VerificationStageEnum::PENDING_SUPERVISI_3->value)->count(),
                 'pending_final_approval' => (clone $pendingAll)
                     ->where('verification_stage', VerificationStageEnum::PENDING_FINAL_APPROVAL->value)->count(),
                 'overdue' => $overdue,
@@ -583,7 +622,7 @@ class VerificationWorkflowService
             'checklist_submitted',
             "Laporan Kebersihan Baru: {$roomName}",
             "CS {$csName} menyerahkan laporan kebersihan ruang {$roomName}."
-                . ($redirected ? ' Laporan langsung dialihkan kepada Anda karena Supervisor Verifikator tidak bertugas.' : '')
+                . ($redirected ? ' Laporan langsung dialihkan kepada Anda karena Supervisi 1 tidak bertugas.' : '')
                 . ' Batas verifikasi ' . self::slaHours() . ' jam kalender.',
             [
                 'submission_id' => $submission->id,
@@ -596,11 +635,12 @@ class VerificationWorkflowService
         );
     }
 
-    public function notifyFinalApprovalNeeded(ChecklistSubmission $submission): void
+    public function notifyNextApprover(?User $recipient, ChecklistSubmission $submission, string $stageLabel): void
     {
-        $head = $this->head();
-        if (!$head) {
-            Log::warning('Approval akhir tidak dapat diberitahukan: Supervisor tertinggi belum dikonfigurasi.', ['submission_id' => $submission->id]);
+        if (!$recipient) {
+            Log::warning("Approval tahap berikutnya tidak dapat diberitahukan ({$stageLabel}): akun belum dikonfigurasi.", [
+                'submission_id' => $submission->id,
+            ]);
             return;
         }
 
@@ -608,12 +648,17 @@ class VerificationWorkflowService
         $roomName = $submission->task?->room?->nama_ruangan ?? 'Ruangan';
 
         NotificationService::send(
-            $head->id,
+            $recipient->id,
             'checklist_final_approval',
-            "Menunggu Approval Akhir Laporan Kebersihan: {$roomName}",
-            "Laporan kebersihan ruang {$roomName} telah diverifikasi dan menunggu approval akhir Anda.",
+            "Menunggu {$stageLabel}: {$roomName}",
+            "Laporan kebersihan ruang {$roomName} menunggu persetujuan Anda ({$stageLabel}).",
             ['submission_id' => $submission->id, 'room_name' => $roomName],
             'in_app'
         );
+    }
+
+    public function notifyFinalApprovalNeeded(ChecklistSubmission $submission): void
+    {
+        $this->notifyNextApprover($this->supervisi4(), $submission, 'Approval Akhir Supervisi 4');
     }
 }

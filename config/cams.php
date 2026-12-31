@@ -4,46 +4,46 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Workflow Verifikasi Checklist Harian Cleaning Service
+    | Workflow Verifikasi Checklist Harian Cleaning Service (4 Jenjang)
     |--------------------------------------------------------------------------
-    | Alur: CS submit -> Supervisor Verifikator (Pak Kusnan) -> Supervisor
-    | Tertinggi (Pak Winaryo) approval akhir -> Selesai.
-    |
-    | SLA bersifat sementara 24 jam kalender (nonstop) sampai ada kebijakan
-    | operasional real. Nilai aktif dibaca dari system_settings
-    | (key: verification_sla_hours); angka di bawah hanya default/fallback.
+    | Alur:
+    |   CS submit
+    |     -> Supervisi 1 (Kusnan Suhudi) — wajib cek fisik lokasi
+    |     -> Supervisi 2 (Winaryo)       — approve dari ruangan (+ backup S1)
+    |     -> Supervisi 3 (Denny Herlambang) — approve dari ruangan
+    |     -> Supervisi 4 (Melodi Bella Astria) — approver akhir dari ruangan
     */
     'verification' => [
         'sla_hours' => (int) env('CAMS_VERIFICATION_SLA_HOURS', 24),
 
-        /*
-        | Identitas akun hierarki Supervisor. TIDAK ada nilai bawaan untuk
-        | username / email / password (data real perusahaan). Isi lewat .env.
-        |
-        | - Jika akun sudah ada (dicocokkan lewat username, email, atau
-        |   nama lengkap yang unik), seeder hanya memasang level hierarkinya.
-        | - Jika akun belum ada, seeder membuat akun HANYA bila username dan
-        |   email diisi. Password diambil dari env; bila kosong, seeder membuat
-        |   password acak dan menampilkannya sekali di konsol.
-        */
         'supervisors' => [
-            'head' => [
-                'full_name' => env('CAMS_HEAD_SUPERVISOR_NAME', 'Winaryo'),
-                'username'  => env('CAMS_HEAD_SUPERVISOR_USERNAME'),
-                'email'     => env('CAMS_HEAD_SUPERVISOR_EMAIL'),
-                'password'  => env('CAMS_HEAD_SUPERVISOR_PASSWORD'),
+            'supervisi_1' => [
+                'full_name' => env('CAMS_SUPERVISI_1_NAME', 'Kusnan Suhudi'),
+                'nip'       => env('CAMS_SUPERVISI_1_NIP', '192'),
+                'username'  => env('CAMS_SUPERVISI_1_USERNAME', 'kusnan'),
+                'email'     => env('CAMS_SUPERVISI_1_EMAIL', 'kusnan@cams.com'),
+                'password'  => env('CAMS_SUPERVISI_1_PASSWORD', 'password'),
             ],
-            'verifier' => [
-                'full_name' => env('CAMS_VERIFIER_SUPERVISOR_NAME', 'Kusnan'),
-                'username'  => env('CAMS_VERIFIER_SUPERVISOR_USERNAME'),
-                'email'     => env('CAMS_VERIFIER_SUPERVISOR_EMAIL'),
-                'password'  => env('CAMS_VERIFIER_SUPERVISOR_PASSWORD'),
+            'supervisi_2' => [
+                'full_name' => env('CAMS_SUPERVISI_2_NAME', 'Winaryo'),
+                'nip'       => env('CAMS_SUPERVISI_2_NIP', '394'),
+                'username'  => env('CAMS_SUPERVISI_2_USERNAME', 'winaryo'),
+                'email'     => env('CAMS_SUPERVISI_2_EMAIL', 'winaryo@cams.com'),
+                'password'  => env('CAMS_SUPERVISI_2_PASSWORD', 'password'),
             ],
-            'operational' => [
-                'full_name' => env('CAMS_OPERATIONAL_SUPERVISOR_NAME', 'Denny'),
-                'username'  => env('CAMS_OPERATIONAL_SUPERVISOR_USERNAME'),
-                'email'     => env('CAMS_OPERATIONAL_SUPERVISOR_EMAIL'),
-                'password'  => env('CAMS_OPERATIONAL_SUPERVISOR_PASSWORD'),
+            'supervisi_3' => [
+                'full_name' => env('CAMS_SUPERVISI_3_NAME', 'Denny Herlambang'),
+                'nip'       => env('CAMS_SUPERVISI_3_NIP', '879'),
+                'username'  => env('CAMS_SUPERVISI_3_USERNAME', 'denny'),
+                'email'     => env('CAMS_SUPERVISI_3_EMAIL', 'denny@cams.com'),
+                'password'  => env('CAMS_SUPERVISI_3_PASSWORD', 'password'),
+            ],
+            'supervisi_4' => [
+                'full_name' => env('CAMS_SUPERVISI_4_NAME', 'Melodi Bella Astria'),
+                'nip'       => env('CAMS_SUPERVISI_4_NIP', '1192'),
+                'username'  => env('CAMS_SUPERVISI_4_USERNAME', 'melodi'),
+                'email'     => env('CAMS_SUPERVISI_4_EMAIL', 'melodi@cams.com'),
+                'password'  => env('CAMS_SUPERVISI_4_PASSWORD', 'password'),
             ],
         ],
     ],

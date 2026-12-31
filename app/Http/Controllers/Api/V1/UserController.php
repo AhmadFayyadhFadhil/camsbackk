@@ -35,8 +35,13 @@ class UserController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->where('full_name', 'like', "%{$search}%")
                   ->orWhere('username', 'like', "%{$search}%")
+                  ->orWhere('nip', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%");
             });
+        }
+
+        if ($request->filled('employment_type')) {
+            $query->where('employment_type', $request->get('employment_type'));
         }
 
         if ($request->has('is_active')) {
@@ -64,11 +69,13 @@ class UserController extends Controller
             // 1. Buat User
             $user = User::create([
                 'username' => $data['username'],
+                'nip' => $data['nip'] ?? null,
                 'email' => $data['email'],
                 'password' => Hash::make($data['password'], ['rounds' => 12]),
                 'full_name' => $data['full_name'],
                 'phone' => $data['phone'] ?? null,
                 'is_active' => isset($data['is_active']) ? (bool)$data['is_active'] : true,
+                'employment_type' => $data['employment_type'] ?? 'tetap',
                 'supervisor_level' => in_array('supervisor', $data['roles'], true) ? ($data['supervisor_level'] ?? null) : null,
             ]);
 
@@ -138,6 +145,14 @@ class UserController extends Controller
                 'full_name' => $data['full_name'],
                 'phone' => $data['phone'] ?? null,
             ];
+
+            if (array_key_exists('nip', $data)) {
+                $updateData['nip'] = $data['nip'];
+            }
+
+            if (array_key_exists('employment_type', $data) && $data['employment_type'] !== null) {
+                $updateData['employment_type'] = $data['employment_type'];
+            }
 
             if (isset($data['is_active'])) {
                 $updateData['is_active'] = (bool)$data['is_active'];
@@ -309,11 +324,11 @@ class UserController extends Controller
             return null;
         }
 
-        if (!$actor->hasRole('admin') && !$actor->isHeadSupervisor()) {
-            return $this->error('Hanya Admin atau Supervisor tertinggi yang dapat mengatur level hierarki Supervisor.', null, 403);
+        if (!$actor->hasRole('admin') && !$actor->isSupervisi4() && !$actor->isSupervisi2()) {
+            return $this->error('Hanya Admin atau Supervisi tertinggi yang dapat mengatur level hierarki Supervisor.', null, 403);
         }
 
-        if (in_array($newLevel, [SupervisorLevelEnum::HEAD->value, SupervisorLevelEnum::VERIFIER->value], true)) {
+        if (in_array($newLevel, array_map(fn ($e) => $e->value, SupervisorLevelEnum::cases()), true)) {
             $holder = User::where('supervisor_level', $newLevel)
                 ->where('is_active', true)
                 ->when($target, fn ($q) => $q->where('id', '!=', $target->id))
@@ -327,14 +342,13 @@ class UserController extends Controller
     }
 
     /**
-     * Akun hierarki Supervisor tertinggi/verifikator hanya dapat dikelola Admin atau Supervisor tertinggi
-     * (mencegah Supervisor operasional mengambil alih / menonaktifkan akun approver).
+     * Akun hierarki Supervisi 1..4 hanya dapat dikelola Admin, Supervisi 4, atau dirinya sendiri.
      */
     private function canManageUser(User $actor, User $target): bool
     {
-        if ($actor->id === $target->id || $actor->hasRole('admin') || $actor->isHeadSupervisor()) {
+        if ($actor->id === $target->id || $actor->hasRole('admin') || $actor->isSupervisi4()) {
             return true;
         }
-        return !in_array($target->supervisor_level, [SupervisorLevelEnum::HEAD->value, SupervisorLevelEnum::VERIFIER->value], true);
+        return empty($target->supervisor_level);
     }
 }

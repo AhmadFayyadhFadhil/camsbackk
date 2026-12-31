@@ -48,6 +48,10 @@ class ChecklistSubmission extends Model
         'verification_deadline_at',
         'verified_at',
         'verified_by',
+        'supervisi_2_approved_at',
+        'supervisi_2_approved_by',
+        'supervisi_3_approved_at',
+        'supervisi_3_approved_by',
         'redirected_at',
         'redirect_reason',
         'final_approved_at',
@@ -70,6 +74,8 @@ class ChecklistSubmission extends Model
         'gps_captured_at' => 'datetime',
         'verification_deadline_at' => 'datetime',
         'verified_at' => 'datetime',
+        'supervisi_2_approved_at' => 'datetime',
+        'supervisi_3_approved_at' => 'datetime',
         'redirected_at' => 'datetime',
         'final_approved_at' => 'datetime',
     ];
@@ -93,6 +99,16 @@ class ChecklistSubmission extends Model
     public function verifiedByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'verified_by');
+    }
+
+    public function supervisi2Approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'supervisi_2_approved_by');
+    }
+
+    public function supervisi3Approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'supervisi_3_approved_by');
     }
 
     public function finalApprover(): BelongsTo

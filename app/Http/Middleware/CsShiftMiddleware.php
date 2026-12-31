@@ -22,6 +22,11 @@ class CsShiftMiddleware
         $user = $request->user();
 
         if ($user && $user->hasRole(RoleEnum::CS)) {
+            // OB Harian / tidak terikat (mis. Nur Hidayat) bebas blokir jadwal shift selama akunnya Aktif
+            if ($user->isDailyWorker()) {
+                return $next($request);
+            }
+
             // 1. Ambil cs_assignment aktif hari ini
             $assignment = $user->activeAssignment;
 
