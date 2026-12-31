@@ -45,9 +45,9 @@ class NotificationService
                     'data' => $data,
                     'created_at' => $notification->created_at?->toDateTimeString() ?? now()->toDateTimeString(),
                 ]));
-            } catch (\Exception $e) {
-                // Log kesalahan Redis tapi tidak membatalkan eksekusi
-                logger()->error("SSE Redis Publish Gagal: " . $e->getMessage());
+            } catch (\Throwable $e) {
+                // Log kesalahan Redis tapi tidak membatalkan eksekusi (termasuk jika ekstensi phpredis tidak terpasang)
+                logger()->warning("SSE Redis Publish Gagal: " . $e->getMessage());
             }
         }
 
@@ -58,8 +58,8 @@ class NotificationService
                 if ($user && $user->email) {
                     MailService::sendNotificationMail($user, $type, $title, $message, $data);
                 }
-            } catch (\Exception $e) {
-                logger()->error("Dispatch Email Antrean Gagal: " . $e->getMessage());
+            } catch (\Throwable $e) {
+                logger()->warning("Dispatch Email Antrean Gagal: " . $e->getMessage());
             }
         }
 
